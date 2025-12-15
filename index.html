@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LIQUID | Fluid Logic</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #00f2ff;
+            --success: #00ff88;
+            --danger: #ff0055;
+            --bg-color: #02040a;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--bg-color);
+            font-family: 'Rajdhani', sans-serif;
+            color: white;
+            user-select: none;
+            cursor: none; /* Hide default cursor, using custom one */
+        }
+
+        /* LAYERING */
+        #bg-canvas { position: fixed; top: 0; left: 0; z-index: 0; }
+        
+        #liquid-canvas { 
+            position: fixed; top: 0; left: 0; 
+            width: 100%; height: 100%; 
+            z-index: 10;
+            filter: url('#liquid-filter'); /* Only liquid gets the goo effect */
+        }
+
+        #solids-canvas {
+            position: fixed; top: 0; left: 0;
+            width: 100%; height: 100%;
+            z-index: 15; /* Sharp elements on top */
+            pointer-events: none;
+        }
+
+        #ui-layer {
+            position: fixed; top: 0; left: 0;
+            width: 100%; height: 100%;
+            z-index: 20;
+            pointer-events: none;
+            display: flex; flex-direction: column;
+            justify-content: space-between;
+            padding: 24px; box-sizing: border-box;
+        }
+
+        header {
+            display: flex; justify-content: space-between; align-items: flex-start;
+        }
+
+        .level-badge {
+            font-size: 24px; color: var(--success); font-weight: 700;
+            text-shadow: 0 0 10px var(--success);
+            margin-bottom: 5px;
+        }
+
+        .progress-container {
+            width: 300px; background: rgba(255,255,255,0.1);
+            height: 12px; border-radius: 6px; overflow: hidden;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+        .progress-fill {
+            height: 100%; width: 0%;
+            background: var(--success);
+            transition: width 0.3s ease;
+            box-shadow: 0 0 10px var(--success);
+        }
+
+        .center-msg {
+            position: absolute; top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center; pointer-events: auto; z-index: 30;
+            background: rgba(0, 10, 20, 0.95);
+            padding: 40px; border-radius: 20px;
+            border: 1px solid var(--primary);
+            box-shadow: 0 0 50px rgba(0, 242, 255, 0.2);
+            backdrop-filter: blur(10px);
+        }
+
+        .btn-main {
+            background: var(--primary); color: black;
+            font-family: 'Rajdhani', sans-serif; font-size: 22px; font-weight: 700;
+            padding: 15px 50px; border: none;
+            border-radius: 4px; cursor: pointer;
+            text-transform: uppercase; letter-spacing: 2px;
+            transition: 0.2s; margin-top: 20px;
+        }
+        .btn-main:hover { transform: scale(1.05); box-shadow: 0 0 30px var(--primary); }
+
+        .svg-filters { position: absolute; width: 0; height: 0; }
+        
+        .notification {
+            position: absolute; top: 20%; left: 50%;
+            transform: translateX(-50%);
+            font-size: 30px; font-weight: bold;
+            color: var(--success);
+            text-shadow: 0 0 20px var(--success);
+            opacity: 0; pointer-events: none;
+        }
+        @keyframes floatUpFade {
+            0% { transform: translate(-50%, 0); opacity: 1; }
+            100% { transform: translate(-50%, -50px); opacity: 0; }
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="bg-canvas"></canvas>
+    <canvas id="liquid-canvas"></canvas>
+    <canvas id="solids-canvas"></canvas>
+
+    <!-- SVG Filter for Liquid Only -->
+    <svg class="svg-filters">
+        <defs>
+            <filter id="liquid-filter">
+                <feGaussianBlur in="SourceGraphic" stdDeviation="8" result="blur" />
+                <feColorMatrix in="blur" mode="matrix" values="
+                    1 0 0 0 0
+                    0 1 0 0 0
+                    0 0 1 0 0
+                    0 0 0 20 -9" result="goo" />
+                <feComposite in="SourceGraphic" in2="goo" operator="atop"/>
+            </filter>
+        </defs>
+    </svg>
+
+    <div id="ui-layer">
+        <header>
+            <div>
+                <h1 style="margin:0; font-size: 28px; letter-spacing: 2px;">LIQUID LOGIC</h1>
+                <div style="font-size: 12px; color: #88ccff; opacity: 0.7;">CONTROL THE FLOW</div>
+            </div>
+            <div style="text-align: right;">
+                <div class="level-badge" id="level-indicator">LEVEL 1</div>
+                <div class="progress-container">
+                    <div class="progress-fill" id="level-progress"></div>
+                </div>
+                <div style="font-size: 14px; margin-top: 5px; color: #fff; font-weight: bold;" id="level-goal-text">Fill 1 Bucket</div>
+            </div>
+        </header>
+
+        <!-- Start Screen -->
+        <div class="center-msg" id="start-screen">
+            <h2 style="font-size: 40px; margin: 0 0 20px 0; color: white;">FLUID CONTROL</h2>
+            <p style="color: #ccc; font-size: 18px; margin-bottom: 20px;">
+                Move the liquid. Fill the containers.
+            </p>
+            <div style="text-align: left; display: inline-block; margin-bottom: 30px; color: #aaa; background: rgba(255,255,255,0.05); padding: 20px; border-radius: 8px;">
+                1. <b>HOVER</b> to collect water (Magnet).<br>
+                2. <b>FLING MOUSE</b> to throw water.<br>
+                3. <b>FILL</b> the neon buckets to 100%.
+            </div><br>
+            <button class="btn-main" onclick="startGame()">Start Level 1</button>
+        </div>
+
+        <!-- Level Complete Screen -->
+        <div class="center-msg" id="level-screen" style="display:none;">
+            <h2 style="font-size: 36px; color: var(--success);">LEVEL COMPLETE</h2>
+            <p id="level-msg">Excellent flow control.</p>
+            <button class="btn-main" onclick="nextLevel()">Next Level</button>
+        </div>
+
+        <!-- Victory Screen -->
+        <div class="center-msg" id="win-screen" style="display:none;">
+            <h2 style="font-size: 50px; color: var(--primary); text-shadow: 0 0 30px var(--primary);">VICTORY!</h2>
+            <p style="font-size: 20px;">You are a master of fluid dynamics.</p>
+            <button class="btn-main" onclick="location.reload()">Play Again</button>
+        </div>
+        
+        <div id="notification-area" class="notification"></div>
+    </div>
+
+    <script>
+        /* =========================================
+           BACKGROUND
+           ========================================= */
+        const bgCanvas = document.getElementById('bg-canvas');
+        const bgRenderer = new THREE.WebGLRenderer({ canvas: bgCanvas, alpha: true });
+        bgRenderer.setSize(window.innerWidth, window.innerHeight);
+        const bgScene = new THREE.Scene();
+        const bgCamera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        bgCamera.position.z = 50;
+
+        // Abstract calm background
+        const geo = new THREE.TorusKnotGeometry(10, 3, 100, 16);
+        const mat = new THREE.MeshBasicMaterial({ color: 0x004455, wireframe: true, transparent: true, opacity: 0.15 });
+        const shape = new THREE.Mesh(geo, mat);
+        bgScene.add(shape);
+
+        function animateBg() {
+            requestAnimationFrame(animateBg);
+            shape.rotation.y += 0.003;
+            shape.rotation.x += 0.002;
+            bgRenderer.render(bgScene, bgCamera);
+        }
+        animateBg();
+
+        /* =========================================
+           GAME LOGIC
+           ========================================= */
+        const lCanvas = document.getElementById('liquid-canvas');
+        const sCanvas = document.getElementById('solids-canvas');
+        const ctxL = lCanvas.getContext('2d');
+        const ctxS = sCanvas.getContext('2d');
+        let width, height;
+
+        function resize() {
+            width = lCanvas.width = sCanvas.width = window.innerWidth;
+            height = lCanvas.height = sCanvas.height = window.innerHeight;
+        }
+        resize();
+        window.addEventListener('resize', resize);
+
+        // --- STATE ---
+        let particles = [];
+        let targets = [];
+        let level = 1;
+        let bucketsFilled = 0;
+        let bucketsNeeded = 1;
+        let isRunning = false;
+        
+        // Mouse Physics
+        let mouseX = width/2, mouseY = height/2;
+        let mouseVx = 0, mouseVy = 0;
+        let lastMouseX = width/2, lastMouseY = height/2;
+        let isMouseDown = false;
+
+        // --- AUDIO ---
+        let audioCtx;
+        let synth;
+        async function startAudio() {
+            if(audioCtx) return;
+            try {
+                await Tone.start();
+                synth = new Tone.PolySynth().toDestination();
+                synth.volume.value = -8;
+                audioCtx = true;
+            } catch(e) { console.log("Audio failed", e); }
+        }
+
+        // --- CONFIG ---
+        const GRAVITY = 0.2;
+        const FRICTION = 0.97;
+        const MOUSE_RANGE = 180;
+        
+        class Particle {
+            constructor(x, y) {
+                this.x = x; 
+                this.y = y;
+                this.vx = (Math.random()-0.5)*3;
+                this.vy = (Math.random()-0.5)*3;
+                this.radius = Math.random()*12 + 8;
+                this.color = `hsl(${180 + Math.random()*40}, 100%, 60%)`;
+            }
+
+            update() {
+                // Gravity
+                this.vy += GRAVITY;
+                
+                // Air Friction
+                this.vx *= FRICTION;
+                this.vy *= FRICTION;
+
+                // Mouse Interaction
+                const dx = this.x - mouseX;
+                const dy = this.y - mouseY;
+                const dist = Math.sqrt(dx*dx + dy*dy);
+
+                if(dist < MOUSE_RANGE) {
+                    const force = (MOUSE_RANGE - dist) / MOUSE_RANGE; // 0 to 1 strength
+                    
+                    if(isMouseDown) {
+                        // REPEL (Explode)
+                        const angle = Math.atan2(dy, dx);
+                        this.vx += Math.cos(angle) * force * 3;
+                        this.vy += Math.sin(angle) * force * 3;
+                    } else {
+                        // ATTRACT (Gather)
+                        this.vx -= (dx / dist) * force * 1.8;
+                        this.vy -= (dy / dist) * force * 1.8;
+
+                        // VELOCITY BLEND (Momentum Transfer)
+                        if(dist < 120) {
+                            this.vx += mouseVx * 0.2; // Transfer speed
+                            this.vy += mouseVy * 0.2;
+                            this.vx *= 0.85; // Stabilize
+                            this.vy *= 0.85;
+                        }
+                    }
+                }
+
+                // Apply Velocity
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // Walls
+                if(this.x < 0) { this.x = 0; this.vx *= -0.8; }
+                if(this.x > width) { this.x = width; this.vx *= -0.8; }
+                
+                // Floor Reset
+                if(this.y > height + 50) {
+                    this.y = -50;
+                    this.x = width/2 + (Math.random()-0.5)*300;
+                    this.vy = 0;
+                }
+            }
+
+            draw() {
+                ctxL.fillStyle = this.color;
+                ctxL.beginPath();
+                ctxL.arc(this.x, this.y, this.radius, 0, Math.PI*2);
+                ctxL.fill();
+            }
+        }
+
+        class Bucket {
+            constructor() {
+                this.w = 200;
+                this.h = 120;
+                // Avoid edges
+                this.x = 100 + Math.random() * (width - 400);
+                this.y = height - 150 - Math.random() * 150;
+                this.capacity = 120;
+                this.filled = 0;
+                this.finished = false;
+                this.moveSpeed = level === 3 ? 3 : (level === 2 ? 1.5 : 0); 
+                this.dir = 1;
+                this.id = Math.random();
+            }
+
+            update() {
+                // Movement
+                if(this.moveSpeed > 0 && !this.finished) {
+                    this.x += this.moveSpeed * this.dir;
+                    if(this.x > width - this.w - 50 || this.x < 50) this.dir *= -1;
+                }
+
+                // Interaction
+                if(!this.finished) {
+                    for (let i = particles.length - 1; i >= 0; i--) {
+                        let p = particles[i];
+                        // Hitbox Logic
+                        if (p.x > this.x + 10 && p.x < this.x + this.w - 10 && 
+                            p.y > this.y + 10 && p.y < this.y + this.h) {
+                            
+                            this.filled += 1.0;
+                            particles.splice(i, 1); // Absorb
+                            
+                            // Audio Feedback
+                            if(Math.random()>0.9 && synth) {
+                                let note = this.filled > this.capacity * 0.8 ? "C5" : "G4";
+                                synth.triggerAttackRelease(note, "64n", undefined, 0.1);
+                            }
+                        } 
+                        // Magnetic Funnel (Help player)
+                        else if (p.x > this.x && p.x < this.x + this.w && 
+                                 p.y > this.y - 150 && p.y < this.y) {
+                            p.vx += (this.x + this.w/2 - p.x) * 0.02; // Guide x to center
+                            p.vy += 0.15; // Pull down
+                        }
+                    }
+
+                    if(this.filled >= this.capacity) {
+                        this.finished = true;
+                        this.filled = this.capacity;
+                        bucketsFilled++;
+                        checkLevelProgress();
+                        if(synth) synth.triggerAttackRelease("E5", "8n");
+                        showNotification("BUCKET FILLED!");
+                    }
+                }
+            }
+
+            draw() {
+                // Rendered on ctxS (Solids - No Filter)
+                
+                // 1. Draw Liquid Level INSIDE bucket (so it looks contained)
+                let pct = this.filled / this.capacity;
+                let fillH = pct * this.h;
+                
+                // Draw fill
+                if(fillH > 0) {
+                    ctxS.fillStyle = this.finished ? "#00ff88" : "rgba(0, 242, 255, 0.6)";
+                    ctxS.beginPath();
+                    // Trapezoid shape for liquid to match bucket
+                    let taperBot = 20;
+                    let taperTop = 20 + (this.w - 40) * (1-pct) * 0.1; // slight perspective
+                    ctxS.fillRect(this.x + 15, this.y + this.h - fillH - 5, this.w - 30, fillH);
+                }
+
+                // 2. Bucket Outline (Thick, visible)
+                ctxS.lineWidth = 6;
+                ctxS.strokeStyle = this.finished ? "#00ff88" : "#ffffff";
+                ctxS.shadowColor = this.finished ? "#00ff88" : "#00f2ff";
+                ctxS.shadowBlur = 15;
+                ctxS.lineJoin = "round";
+
+                ctxS.beginPath();
+                // Left Wall
+                ctxS.moveTo(this.x, this.y); 
+                ctxS.lineTo(this.x + 15, this.y + this.h);
+                // Bottom
+                ctxS.lineTo(this.x + this.w - 15, this.y + this.h);
+                // Right Wall
+                ctxS.lineTo(this.x + this.w, this.y);
+                ctxS.stroke();
+
+                // Reset Shadow
+                ctxS.shadowBlur = 0;
+
+                // 3. Label
+                ctxS.fillStyle = "white";
+                ctxS.font = "bold 24px Rajdhani";
+                ctxS.textAlign = "center";
+                let txt = this.finished ? "FULL" : Math.floor(pct * 100) + "%";
+                ctxS.fillText(txt, this.x + this.w/2, this.y - 15);
+            }
+        }
+
+        // --- GAME LOOP ---
+
+        function startGame() {
+            startAudio();
+            document.getElementById('start-screen').style.display = 'none';
+            resetLevel(1);
+            if(!isRunning) {
+                isRunning = true;
+                animate();
+            }
+        }
+
+        function nextLevel() {
+            document.getElementById('level-screen').style.display = 'none';
+            resetLevel(level + 1);
+            if(!isRunning) {
+                isRunning = true;
+                animate(); // RESTART THE LOOP
+            }
+        }
+
+        function resetLevel(lvl) {
+            level = lvl;
+            particles = [];
+            targets = [];
+            bucketsFilled = 0;
+            
+            if(level === 1) { bucketsNeeded = 1; }
+            else if(level === 2) { bucketsNeeded = 2; }
+            else if(level === 3) { bucketsNeeded = 3; }
+            else { winGame(); return; }
+
+            // Update UI
+            document.getElementById('level-indicator').innerText = "LEVEL " + level;
+            document.getElementById('level-goal-text').innerText = `Fill ${bucketsNeeded} Buckets`;
+            document.getElementById('level-progress').style.width = "0%";
+
+            // Spawners
+            for(let i=0; i<bucketsNeeded; i++) {
+                setTimeout(() => targets.push(new Bucket()), i * 200);
+            }
+        }
+
+        function checkLevelProgress() {
+            let pct = (bucketsFilled / bucketsNeeded) * 100;
+            document.getElementById('level-progress').style.width = pct + "%";
+            
+            if(bucketsFilled >= bucketsNeeded) {
+                setTimeout(() => {
+                    isRunning = false; // Stop loop to save resources
+                    if(level < 3) {
+                        document.getElementById('level-msg').innerText = level === 1 ? "Good. Things are moving." : "Impressive control.";
+                        document.getElementById('level-screen').style.display = 'block';
+                    } else {
+                        document.getElementById('win-screen').style.display = 'block';
+                    }
+                }, 1000);
+            }
+        }
+
+        function winGame() {
+            isRunning = false;
+            document.getElementById('win-screen').style.display = 'block';
+        }
+
+        function showNotification(text) {
+            const el = document.getElementById('notification-area');
+            el.innerText = text;
+            el.style.animation = 'none';
+            el.offsetHeight; 
+            el.style.animation = 'floatUpFade 1.5s forwards';
+        }
+
+        function animate() {
+            if(!isRunning) return;
+
+            // Clear Both Canvases
+            ctxL.clearRect(0, 0, width, height);
+            ctxS.clearRect(0, 0, width, height);
+
+            // Calc Mouse Velocity
+            mouseVx = mouseX - lastMouseX;
+            mouseVy = mouseY - lastMouseY;
+            lastMouseX = mouseX;
+            lastMouseY = mouseY;
+
+            // --- LIQUID LOGIC (Layer 1) ---
+            
+            // Continuous Spawner (Top Center)
+            if(particles.length < 300) {
+                particles.push(new Particle(width/2 + (Math.random()-0.5)*50, -20));
+                particles.push(new Particle(width/2 + (Math.random()-0.5)*50, -20));
+                particles.push(new Particle(width/2 + (Math.random()-0.5)*50, -20));
+            }
+
+            for(let i=particles.length-1; i>=0; i--) {
+                particles[i].update();
+                particles[i].draw();
+                if(particles[i].y > height + 100) particles.splice(i, 1);
+            }
+
+            // --- SOLIDS LOGIC (Layer 2) ---
+            
+            // Floor Line
+            ctxS.strokeStyle = "rgba(255,255,255,0.2)";
+            ctxS.lineWidth = 2;
+            ctxS.beginPath();
+            ctxS.moveTo(0, height-50);
+            ctxS.lineTo(width, height-50);
+            ctxS.stroke();
+
+            targets.forEach(t => { t.update(); t.draw(); });
+
+            // Mouse Cursor Custom
+            ctxS.beginPath();
+            ctxS.arc(mouseX, mouseY, 10, 0, Math.PI*2);
+            ctxS.strokeStyle = isMouseDown ? "white" : "var(--primary)";
+            ctxS.lineWidth = 3;
+            ctxS.stroke();
+
+            // Range Indicator (Subtle)
+            ctxS.beginPath();
+            ctxS.arc(mouseX, mouseY, MOUSE_RANGE, 0, Math.PI*2);
+            ctxS.strokeStyle = "rgba(255, 255, 255, 0.05)";
+            ctxS.lineWidth = 1;
+            ctxS.stroke();
+
+            requestAnimationFrame(animate);
+        }
+
+        // --- INPUT ---
+        window.addEventListener('mousemove', e => {
+            mouseX = e.clientX; 
+            mouseY = e.clientY;
+        });
+        window.addEventListener('mousedown', () => isMouseDown = true);
+        window.addEventListener('mouseup', () => isMouseDown = false);
+        
+        window.addEventListener('touchmove', e => { 
+            e.preventDefault();
+            mouseX = e.touches[0].clientX; 
+            mouseY = e.touches[0].clientY; 
+        }, {passive: false});
+        window.addEventListener('touchstart', (e) => { 
+            isMouseDown = true; 
+            mouseX = e.touches[0].clientX; 
+            mouseY = e.touches[0].clientY;
+            lastMouseX = mouseX;
+            lastMouseY = mouseY;
+        });
+        window.addEventListener('touchend', () => isMouseDown = false);
+
+    </script>
+</body>
+</html>
